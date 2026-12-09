@@ -1,0 +1,200 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include "vcss_control_latch.h"
+#include "vcss_lfo.h"
+#include "vcss_mixer.h"
+#include "vcss_voice.h"
+
+// Vintage Computer Sound Synthesizer (VCSS) Top-Level Synthesizer
+// Bit-exact header-only C++ implementation of rtl/vcss_synthesizer.sv and
+// rtl/wb_vcss_control.v. Provides the 256-byte register interface, global LFOs,
+// 8-voice TDM evaluation, and 4x-oversampled stereo mixing at 48 kHz.
+class VcssSynthesizer {
+public:
+    static constexpr uint8_t NUM_VOICES = 8;
+    static constexpr uint8_t NUM_TIMBRES = 4;
+    static constexpr uint16_t REG_COUNT = 256;
+    static constexpr uint32_t SAMPLE_RATE = 48000;
+
+    explicit VcssSynthesizer(const uint8_t* wave_ram_ptr = nullptr)
+        : wave_ram(wave_ram_ptr) {
+        reset();
+    }
+
+    void reset() {
+        regs.fill(0);
+        pending_note_trigger.fill(false);
+        for (auto& vs : voice_samples) {
+            vs.fill(0);
+        }
+        voice_left_levels.fill(0);
+        voice_right_levels.fill(0);
+
+        latched_master_left = 0;
+        latched_master_right = 0;
+        latched_lfo1 = 0;
+        latched_lfo2 = 0;
+        latched_mod_control1 = 0;
+        latched_mod_control2 = 0;
+        latched_mod_control3 = 0;
+        latched_mod_control4 = 0;
+
+        voice_engine.reset();
+        mixer.reset();
+        lfo1.reset();
+        lfo2.reset();
+    }
+
+    void set_wave_ram(const uint8_t* ptr) {
+        wave_ram = ptr;
+    }
+
+    uint8_t read(uint8_t reg_idx) const {
+        if (reg_idx == 0x03) {
+            return regs[0x03] & 0x0F;
+        }
+
+        if ((reg_idx >= 0x0E) && (reg_idx < 0x40)) {
+            return 0;
+        }
+
+        if ((reg_idx >= 0x40) && (reg_idx < 0x80) && ((reg_idx & 0x07) == 0x06)) {
+            uint8_t v = (reg_idx - 0x40) >> 3;
+            return VcssControlLatch::encode_voice_status(
+                voice_engine.get_eg1_level(v),
+                voice_engine.get_eg1_stage(v),
+                regs[0x40 + v * 8 + 2]
+            );
+        }
+
+        return regs[reg_idx];
+    }
+
+    void write(uint8_t reg_idx, uint8_t data) {
+        if (reg_idx == 0x03) {
+            // Write-1-to-Clear (W1C) for VCSS_IRQ_STATUS
+            regs[0x03] &= static_cast<uint8_t>(~(data & 0x0F));
+            return;
+        }
+        if ((reg_idx >= 0x0E) && (reg_idx < 0x40)) {
+            return;
+        }
+        regs[reg_idx] = data;
+
+        // Detect write to voice velocity register (offset +3 in voice block 0x40-0x7F)
+        if ((reg_idx >= 0x40) && (reg_idx < 0x80) && ((reg_idx & 0x07) == 0x03)) {
+            uint8_t voice = (reg_idx - 0x40) >> 3;
+            pending_note_trigger[voice] = true;
+        }
+    }
+
+    bool is_irq_pending() const {
+        bool v0_irq = ((regs[0x02] & 0x01) != 0) && ((regs[0x03] & 0x03) != 0);
+        bool v1_irq = ((regs[0x02] & 0x02) != 0) && ((regs[0x03] & 0x0C) != 0);
+        return v0_irq || v1_irq;
+    }
+
+    // Per-stage TDM helpers (matching RTL frame schedule: latch_globals -> step_voice(0..7) -> step_mix)
+    void latch_globals() {
+        latched_master_left = VcssControlLatch::latch_mixer8(regs[0x00]);
+        latched_master_right = VcssControlLatch::latch_mixer8(regs[0x01]);
+        latched_mod_control1 = static_cast<int8_t>(regs[0x04]);
+        latched_mod_control2 = static_cast<int8_t>(regs[0x05]);
+        latched_mod_control3 = static_cast<int8_t>(regs[0x06]);
+        latched_mod_control4 = static_cast<int8_t>(regs[0x07]);
+
+        uint16_t lfo1_rate = regs[0x09] | (static_cast<uint16_t>(regs[0x0A]) << 8);
+        uint8_t lfo1_wave = regs[0x08] & 0x03;
+        lfo1.tick(lfo1_rate);
+        latched_lfo1 = lfo1.get_output(lfo1_wave);
+
+        uint16_t lfo2_rate = regs[0x0C] | (static_cast<uint16_t>(regs[0x0D]) << 8);
+        uint8_t lfo2_wave = regs[0x0B] & 0x03;
+        lfo2.tick(lfo2_rate);
+        latched_lfo2 = lfo2.get_output(lfo2_wave);
+    }
+
+    void step_voice(uint8_t voice) {
+        voice &= 7;
+
+        VcssVoice::VoiceConfig vcfg;
+        uint8_t timbre_select = 0;
+        VcssControlLatch::decode_voice(
+            regs.data(),
+            voice,
+            vcfg,
+            timbre_select,
+            voice_left_levels[voice],
+            voice_right_levels[voice]
+        );
+
+        VcssVoice::TimbreConfig tcfg;
+        VcssControlLatch::decode_timbre(regs.data(), timbre_select, tcfg);
+
+        VcssVoice::ModInputs minp;
+        minp.lfo1 = latched_lfo1;
+        minp.lfo2 = latched_lfo2;
+        minp.mod_control1 = latched_mod_control1;
+        minp.mod_control2 = latched_mod_control2;
+        minp.mod_control3 = latched_mod_control3;
+        minp.mod_control4 = latched_mod_control4;
+
+        bool note_trigger = pending_note_trigger[voice];
+        pending_note_trigger[voice] = false;
+
+        uint8_t irq_events = 0;
+        voice_samples[voice] = voice_engine.step(voice, note_trigger, vcfg, tcfg, minp, wave_ram, irq_events);
+        regs[0x03] = (regs[0x03] | irq_events) & 0x0F;
+    }
+
+    VcssMixer::StereoSample step_mix() {
+        return mixer.mix(
+            voice_samples,
+            voice_left_levels,
+            voice_right_levels,
+            latched_master_left,
+            latched_master_right
+        );
+    }
+
+    // Evaluates one complete 48 kHz audio frame (globals + all 8 voices + stereo mix)
+    VcssMixer::StereoSample step_frame() {
+        latch_globals();
+        for (uint8_t v = 0; v < NUM_VOICES; ++v) {
+            step_voice(v);
+        }
+        return step_mix();
+    }
+
+    // Inspection helpers for debuggers, trackers, and oscilloscopes
+    const std::array<uint8_t, REG_COUNT>& registers() const { return regs; }
+    const std::array<int16_t, 4>& get_voice_samples(uint8_t voice) const { return voice_samples[voice & 7]; }
+    uint8_t get_voice_eg1_stage(uint8_t voice) const { return voice_engine.get_eg1_stage(voice & 7); }
+    uint16_t get_voice_eg1_level(uint8_t voice) const { return voice_engine.get_eg1_level(voice & 7); }
+
+private:
+    const uint8_t* wave_ram;
+
+    std::array<uint8_t, REG_COUNT> regs;
+    std::array<bool, NUM_VOICES> pending_note_trigger;
+
+    VcssVoice voice_engine;
+    VcssMixer mixer;
+    VcssLfo lfo1;
+    VcssLfo lfo2;
+
+    uint8_t latched_master_left = 0;
+    uint8_t latched_master_right = 0;
+    int16_t latched_lfo1 = 0;
+    int16_t latched_lfo2 = 0;
+    int8_t latched_mod_control1 = 0;
+    int8_t latched_mod_control2 = 0;
+    int8_t latched_mod_control3 = 0;
+    int8_t latched_mod_control4 = 0;
+
+    std::array<std::array<int16_t, 4>, NUM_VOICES> voice_samples;
+    std::array<uint8_t, NUM_VOICES> voice_left_levels;
+    std::array<uint8_t, NUM_VOICES> voice_right_levels;
+};
