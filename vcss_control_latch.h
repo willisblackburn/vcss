@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "vcss_registers.h"
 #include "vcss_voice.h"
 
 // Vintage Computer Sound Synthesizer (VCSS) Control Latch & Register Decoder
@@ -10,20 +11,20 @@
 class VcssControlLatch {
 public:
     static inline uint8_t latch_level6(uint8_t raw) {
-        uint8_t val = raw & 0x3F;
+        uint8_t val = raw & vcss::TIMBRE_LEVEL_MASK;
         return (val == 0) ? 0 : static_cast<uint8_t>(val + 1);
     }
 
     static inline uint8_t latch_mixer8(uint8_t val) {
         if (val == 0) return 0;
-        if (val >= 71) return 72;
+        if (val >= vcss::MIXER_LEVEL_MAX) return vcss::MIXER_LEVEL_LATCHED_MAX;
         return static_cast<uint8_t>(val + 1);
     }
 
     static inline uint8_t latch_drive7(uint8_t raw) {
-        uint8_t val = raw & 0x7F;
+        uint8_t val = raw & vcss::FILTER_DRIVE_MASK;
         if (val == 0) return 0;
-        if (val == 127) return 127;
+        if (val == vcss::FILTER_DRIVE_MASK) return vcss::FILTER_DRIVE_MASK;
         return static_cast<uint8_t>(val + 1);
     }
 
@@ -39,16 +40,19 @@ public:
         uint8_t& left_level,
         uint8_t& right_level
     ) {
-        uint16_t vbase = 0x40 + ((voice & 7) * 8);
-        vcfg.pitch = regs[vbase + 0] | (static_cast<uint16_t>(regs[vbase + 1]) << 8);
-        timbre_select = regs[vbase + 2] & 0x03;
-        vcfg.portamento = (regs[vbase + 2] >> 2) & 0x3F;
-        vcfg.velocity = regs[vbase + 3] & 0x7F;
-        vcfg.legato = (regs[vbase + 3] & 0x80) != 0;
-        vcfg.voice_mod = static_cast<int8_t>(regs[vbase + 7]);
+        const uint8_t vbase = vcss::voice_base_addr(voice);
+        vcfg.pitch = regs[vbase + vcss::VOICE_PITCH_LO_OFFSET]
+                   | (static_cast<uint16_t>(regs[vbase + vcss::VOICE_PITCH_HI_OFFSET]) << 8);
+        const uint8_t style = regs[vbase + vcss::VOICE_TIMBRE_STYLE_OFFSET];
+        timbre_select = style & vcss::VOICE_TIMBRE_MASK;
+        vcfg.portamento = (style >> vcss::VOICE_PORTAMENTO_SHIFT) & vcss::VOICE_PORTAMENTO_MASK;
+        const uint8_t vel = regs[vbase + vcss::VOICE_VELOCITY_OFFSET];
+        vcfg.velocity = vel & vcss::VOICE_VELOCITY_MASK;
+        vcfg.legato = (vel & vcss::VOICE_LEGATO_BIT) != 0;
+        vcfg.voice_mod = static_cast<int8_t>(regs[vbase + vcss::VOICE_MOD_OFFSET]);
 
-        left_level = latch_mixer8(regs[vbase + 4]);
-        right_level = latch_mixer8(regs[vbase + 5]);
+        left_level = latch_mixer8(regs[vbase + vcss::VOICE_LEFT_LEVEL_OFFSET]);
+        right_level = latch_mixer8(regs[vbase + vcss::VOICE_RIGHT_LEVEL_OFFSET]);
     }
 
     static inline void decode_timbre(
@@ -56,56 +60,69 @@ public:
         uint8_t timbre_select,
         VcssVoice::TimbreConfig& tcfg
     ) {
-        uint16_t tbase = 0x80 + ((timbre_select & 0x03) * 32);
+        const uint8_t tbase = vcss::timbre_base_addr(timbre_select);
 
-        tcfg.osc1_shape = regs[tbase + 0] & 0x0F;
-        tcfg.osc1_wave = (regs[tbase + 0] >> 4) & 0x0F;
-        tcfg.osc1_attack = regs[tbase + 1] & 0x3F;
-        tcfg.osc1_decay = regs[tbase + 2] & 0x3F;
-        tcfg.osc1_sustain = latch_level6(regs[tbase + 3]);
-        tcfg.osc1_eg_mode = (regs[tbase + 3] >> 6) & 0x03;
-        tcfg.osc1_release = regs[tbase + 4] & 0x3F;
-        tcfg.osc1_level = latch_level6(regs[tbase + 5]);
-        tcfg.osc1_mode = (regs[tbase + 5] >> 6) & 0x03;
+        const uint8_t osc1_ws = regs[tbase + vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET];
+        tcfg.osc1_shape = osc1_ws & vcss::TIMBRE_SHAPE_MASK;
+        tcfg.osc1_wave = (osc1_ws >> vcss::TIMBRE_WAVE_SHIFT) & vcss::TIMBRE_WAVE_MASK;
+        tcfg.osc1_attack = regs[tbase + vcss::TIMBRE_OSC1_ATTACK_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        tcfg.osc1_decay = regs[tbase + vcss::TIMBRE_OSC1_DECAY_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        const uint8_t osc1_sus = regs[tbase + vcss::TIMBRE_OSC1_SUSTAIN_OFFSET];
+        tcfg.osc1_sustain = latch_level6(osc1_sus);
+        tcfg.osc1_eg_mode = (osc1_sus >> vcss::TIMBRE_EG_MODE_SHIFT) & vcss::TIMBRE_EG_MODE_MASK;
+        tcfg.osc1_release = regs[tbase + vcss::TIMBRE_OSC1_RELEASE_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        const uint8_t osc1_lvl = regs[tbase + vcss::TIMBRE_OSC1_LEVEL_OFFSET];
+        tcfg.osc1_level = latch_level6(osc1_lvl);
+        tcfg.osc1_mode = (osc1_lvl >> vcss::TIMBRE_OSC_MODE_SHIFT) & vcss::TIMBRE_OSC_MODE_MASK;
 
-        tcfg.osc2_detune = static_cast<int16_t>(regs[tbase + 6] | (static_cast<uint16_t>(regs[tbase + 7]) << 8));
-        tcfg.osc2_shape = regs[tbase + 8] & 0x0F;
-        tcfg.osc2_wave = (regs[tbase + 8] >> 4) & 0x0F;
-        tcfg.osc2_attack = regs[tbase + 9] & 0x3F;
-        tcfg.osc2_decay = regs[tbase + 10] & 0x3F;
-        tcfg.osc2_sustain = latch_level6(regs[tbase + 11]);
-        tcfg.osc2_eg_mode = (regs[tbase + 11] >> 6) & 0x03;
-        tcfg.osc2_release = regs[tbase + 12] & 0x3F;
-        tcfg.osc2_level = latch_level6(regs[tbase + 13]);
-        tcfg.osc2_mode = (regs[tbase + 13] >> 6) & 0x03;
+        tcfg.osc2_detune = static_cast<int16_t>(
+            regs[tbase + vcss::TIMBRE_OSC2_DETUNE_LO_OFFSET]
+            | (static_cast<uint16_t>(regs[tbase + vcss::TIMBRE_OSC2_DETUNE_HI_OFFSET]) << 8)
+        );
+        const uint8_t osc2_ws = regs[tbase + vcss::TIMBRE_OSC2_WAVE_SHAPE_OFFSET];
+        tcfg.osc2_shape = osc2_ws & vcss::TIMBRE_SHAPE_MASK;
+        tcfg.osc2_wave = (osc2_ws >> vcss::TIMBRE_WAVE_SHIFT) & vcss::TIMBRE_WAVE_MASK;
+        tcfg.osc2_attack = regs[tbase + vcss::TIMBRE_OSC2_ATTACK_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        tcfg.osc2_decay = regs[tbase + vcss::TIMBRE_OSC2_DECAY_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        const uint8_t osc2_sus = regs[tbase + vcss::TIMBRE_OSC2_SUSTAIN_OFFSET];
+        tcfg.osc2_sustain = latch_level6(osc2_sus);
+        tcfg.osc2_eg_mode = (osc2_sus >> vcss::TIMBRE_EG_MODE_SHIFT) & vcss::TIMBRE_EG_MODE_MASK;
+        tcfg.osc2_release = regs[tbase + vcss::TIMBRE_OSC2_RELEASE_OFFSET] & vcss::TIMBRE_EG_RATE_MASK;
+        const uint8_t osc2_lvl = regs[tbase + vcss::TIMBRE_OSC2_LEVEL_OFFSET];
+        tcfg.osc2_level = latch_level6(osc2_lvl);
+        tcfg.osc2_mode = (osc2_lvl >> vcss::TIMBRE_OSC_MODE_SHIFT) & vcss::TIMBRE_OSC_MODE_MASK;
 
-        tcfg.freq_mod_depth = latch_depth8(regs[tbase + 14]);
-        tcfg.feedback_depth = latch_depth8(regs[tbase + 15]);
-        tcfg.noise_level = latch_level6(regs[tbase + 16]);
-        tcfg.ring_level = latch_level6(regs[tbase + 17]);
+        tcfg.freq_mod_depth = latch_depth8(regs[tbase + vcss::TIMBRE_FM_DEPTH_OFFSET]);
+        tcfg.feedback_depth = latch_depth8(regs[tbase + vcss::TIMBRE_FEEDBACK_DEPTH_OFFSET]);
+        tcfg.noise_level = latch_level6(regs[tbase + vcss::TIMBRE_NOISE_LEVEL_OFFSET]);
+        tcfg.ring_level = latch_level6(regs[tbase + vcss::TIMBRE_RING_LEVEL_OFFSET]);
 
-        tcfg.hard_sync = (regs[tbase + 18] & 0x01) != 0;
-        tcfg.eg2_cycle = (regs[tbase + 18] & 0x02) != 0;
-        tcfg.noise_mode = (regs[tbase + 18] & 0x04) != 0;
-        tcfg.ring_mode = (regs[tbase + 18] & 0x08) != 0;
-        tcfg.osc2_octave = static_cast<int8_t>(static_cast<int8_t>(regs[tbase + 18] & 0xF0) >> 4);
+        const uint8_t opts = regs[tbase + vcss::TIMBRE_OPTIONS_OFFSET];
+        tcfg.hard_sync = (opts & vcss::OPT_HARD_SYNC_BIT) != 0;
+        tcfg.eg2_cycle = (opts & vcss::OPT_EG2_CYCLE_BIT) != 0;
+        tcfg.noise_mode = (opts & vcss::OPT_NOISE_MODE_BIT) != 0;
+        tcfg.ring_mode = (opts & vcss::OPT_RING_MODE_BIT) != 0;
+        tcfg.osc2_octave = static_cast<int8_t>(
+            static_cast<int8_t>(opts & vcss::OPT_OSC2_OCTAVE_MASK) >> vcss::OPT_OSC2_OCTAVE_SHIFT
+        );
 
-        tcfg.filter_type = regs[tbase + 19] & 0x07;
-        tcfg.filter_enable = (regs[tbase + 19] & 0x80) != 0;
-        tcfg.filter_stage = (regs[tbase + 19] & 0x40) != 0 ? 1 : 0;
-        tcfg.filter_cutoff = regs[tbase + 20];
-        tcfg.filter_resonance = regs[tbase + 21];
-        tcfg.filter_drive = latch_drive7(regs[tbase + 22]);
-        tcfg.eg2_dest = regs[tbase + 23];
+        const uint8_t fmode = regs[tbase + vcss::TIMBRE_FILTER_MODE_OFFSET];
+        tcfg.filter_type = fmode & vcss::FILTER_TYPE_MASK;
+        tcfg.filter_enable = (fmode & vcss::FILTER_ENABLE_BIT) != 0;
+        tcfg.filter_stage = (fmode & vcss::FILTER_STAGE_BIT) != 0 ? 1 : 0;
+        tcfg.filter_cutoff = regs[tbase + vcss::TIMBRE_FILTER_CUTOFF_OFFSET];
+        tcfg.filter_resonance = regs[tbase + vcss::TIMBRE_FILTER_RESONANCE_OFFSET];
+        tcfg.filter_drive = latch_drive7(regs[tbase + vcss::TIMBRE_FILTER_DRIVE_OFFSET]);
+        tcfg.eg2_dest = regs[tbase + vcss::TIMBRE_EG2_DEST_OFFSET];
 
-        tcfg.entry1_route = regs[tbase + 24];
-        tcfg.entry1_depth = static_cast<int8_t>(regs[tbase + 25]);
-        tcfg.entry2_route = regs[tbase + 26];
-        tcfg.entry2_depth = static_cast<int8_t>(regs[tbase + 27]);
-        tcfg.entry3_route = regs[tbase + 28];
-        tcfg.entry3_depth = static_cast<int8_t>(regs[tbase + 29]);
-        tcfg.entry4_route = regs[tbase + 30];
-        tcfg.entry4_depth = static_cast<int8_t>(regs[tbase + 31]);
+        tcfg.entry1_route = regs[tbase + vcss::TIMBRE_MOD1_ROUTE_OFFSET];
+        tcfg.entry1_depth = static_cast<int8_t>(regs[tbase + vcss::TIMBRE_MOD1_DEPTH_OFFSET]);
+        tcfg.entry2_route = regs[tbase + vcss::TIMBRE_MOD2_ROUTE_OFFSET];
+        tcfg.entry2_depth = static_cast<int8_t>(regs[tbase + vcss::TIMBRE_MOD2_DEPTH_OFFSET]);
+        tcfg.entry3_route = regs[tbase + vcss::TIMBRE_MOD3_ROUTE_OFFSET];
+        tcfg.entry3_depth = static_cast<int8_t>(regs[tbase + vcss::TIMBRE_MOD3_DEPTH_OFFSET]);
+        tcfg.entry4_route = regs[tbase + vcss::TIMBRE_MOD4_ROUTE_OFFSET];
+        tcfg.entry4_depth = static_cast<int8_t>(regs[tbase + vcss::TIMBRE_MOD4_DEPTH_OFFSET]);
     }
 
     static inline uint8_t encode_voice_status(
@@ -115,7 +132,7 @@ public:
     ) {
         uint8_t level_nibble = static_cast<uint8_t>((eg1_level >> 7) & 0x0F);
         uint8_t stage = eg1_stage & 0x03;
-        uint8_t timbre = timbre_select & 0x03;
+        uint8_t timbre = timbre_select & vcss::VOICE_TIMBRE_MASK;
         return static_cast<uint8_t>((level_nibble << 4) | (stage << 2) | timbre);
     }
 };

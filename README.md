@@ -19,6 +19,7 @@ Each header mirrors the corresponding RTL module:
 
 | Header | Description |
 | --- | --- |
+| `vcss_registers.h` | Named register addresses (`*_ADDR`), block offsets (`*_OFFSET`), bitfields, and address helpers (`namespace vcss`) |
 | `vcss_synthesizer.h` | Top-level 256-byte register interface, global LFOs, 8-voice stepping, and stereo mix (`VcssSynthesizer`) |
 | `vcss_control_latch.h` | Register unpacking and `(+1)` logarithmic latching helpers (`VcssControlLatch`) |
 | `vcss_voice.h` | Complete per-voice DSP pipeline (`VcssVoice`) |
@@ -45,26 +46,25 @@ Zero external dependencies beyond the C++11 standard library (`<array>`, `<cstdi
 VcssSynthesizer synth;
 
 // Master volume unity (63 = 1.0x)
-synth.write(0x00, 63);
-synth.write(0x01, 63);
+synth.write_global(vcss::GLOBAL_MASTER_LEFT_ADDR, vcss::LEVEL_UNITY);
+synth.write_global(vcss::GLOBAL_MASTER_RIGHT_ADDR, vcss::LEVEL_UNITY);
 
 // Voice 0: Timbre 0, unity L/R mix
-synth.write(0x42, 0x00);
-synth.write(0x44, 63);
-synth.write(0x45, 63);
+synth.write_voice(0, vcss::VOICE_TIMBRE_STYLE_OFFSET, 0);
+synth.write_voice(0, vcss::VOICE_LEFT_LEVEL_OFFSET, vcss::LEVEL_UNITY);
+synth.write_voice(0, vcss::VOICE_RIGHT_LEVEL_OFFSET, vcss::LEVEL_UNITY);
 
 // Timbre 0: Sine wave, fast attack, full sustain
-synth.write(0x80, 0x00);
-synth.write(0x81, 60);
-synth.write(0x82, 40);
-synth.write(0x83, 63);
-synth.write(0x84, 40);
-synth.write(0x85, 63);
+synth.write_timbre(0, vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET, vcss::pack_wave_shape(vcss::WAVE_SINE, 0));
+synth.write_timbre(0, vcss::TIMBRE_OSC1_ATTACK_OFFSET, 60);
+synth.write_timbre(0, vcss::TIMBRE_OSC1_DECAY_OFFSET, 40);
+synth.write_timbre(0, vcss::TIMBRE_OSC1_SUSTAIN_OFFSET, vcss::LEVEL_UNITY);
+synth.write_timbre(0, vcss::TIMBRE_OSC1_RELEASE_OFFSET, 40);
+synth.write_timbre(0, vcss::TIMBRE_OSC1_LEVEL_OFFSET, vcss::LEVEL_UNITY);
 
 // Pitch = A4 (440 Hz -> 2403 = 0x0963), Velocity = 127
-synth.write(0x40, 0x63);
-synth.write(0x41, 0x09);
-synth.write(0x43, 127);
+synth.write_voice_pitch(0, 0x0963);
+synth.write_voice(0, vcss::VOICE_VELOCITY_OFFSET, 127);
 
 // Generate 48 kHz stereo PCM samples
 auto sample = synth.step_frame(); // sample.left, sample.right (int16_t)

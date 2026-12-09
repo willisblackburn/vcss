@@ -5,6 +5,7 @@
 #include "vcss_control_latch.h"
 #include "vcss_lfo.h"
 #include "vcss_mixer.h"
+#include "vcss_registers.h"
 #include "vcss_voice.h"
 
 // Vintage Computer Sound Synthesizer (VCSS) Top-Level Synthesizer
@@ -13,10 +14,10 @@
 // 8-voice TDM evaluation, and 4x-oversampled stereo mixing at 48 kHz.
 class VcssSynthesizer {
 public:
-    static constexpr uint8_t NUM_VOICES = 8;
-    static constexpr uint8_t NUM_TIMBRES = 4;
-    static constexpr uint16_t REG_COUNT = 256;
-    static constexpr uint32_t SAMPLE_RATE = 48000;
+    static constexpr uint8_t NUM_VOICES = vcss::NUM_VOICES;
+    static constexpr uint8_t NUM_TIMBRES = vcss::NUM_TIMBRES;
+    static constexpr uint16_t REG_COUNT = vcss::REG_COUNT;
+    static constexpr uint32_t SAMPLE_RATE = vcss::SAMPLE_RATE;
 
     explicit VcssSynthesizer(const uint8_t* wave_ram_ptr = nullptr)
         : wave_ram(wave_ram_ptr) {
@@ -51,67 +52,108 @@ public:
         wave_ram = ptr;
     }
 
-    uint8_t read(uint8_t reg_idx) const {
-        if (reg_idx == 0x03) {
-            return regs[0x03] & 0x0F;
+    uint8_t read(uint8_t addr) const {
+        if (addr == vcss::GLOBAL_IRQ_STATUS_ADDR) {
+            return regs[vcss::GLOBAL_IRQ_STATUS_ADDR] & vcss::IRQ_STATUS_MASK;
         }
 
-        if ((reg_idx >= 0x0E) && (reg_idx < 0x40)) {
+        if ((addr >= vcss::UNMAPPED_START_ADDR) && (addr < vcss::UNMAPPED_END_ADDR)) {
             return 0;
         }
 
-        if ((reg_idx >= 0x40) && (reg_idx < 0x80) && ((reg_idx & 0x07) == 0x06)) {
-            uint8_t v = (reg_idx - 0x40) >> 3;
+        if ((addr >= vcss::VOICE0_ADDR) && (addr < vcss::VOICE_END_ADDR)
+            && ((addr & vcss::VOICE_OFFSET_MASK) == vcss::VOICE_STATUS_OFFSET)) {
+            uint8_t v = static_cast<uint8_t>((addr - vcss::VOICE0_ADDR) / vcss::VOICE_STRIDE);
             return VcssControlLatch::encode_voice_status(
                 voice_engine.get_eg1_level(v),
                 voice_engine.get_eg1_stage(v),
-                regs[0x40 + v * 8 + 2]
+                regs[vcss::voice_addr(v, vcss::VOICE_TIMBRE_STYLE_OFFSET)]
             );
         }
 
-        return regs[reg_idx];
+        return regs[addr];
     }
 
-    void write(uint8_t reg_idx, uint8_t data) {
-        if (reg_idx == 0x03) {
+    void write(uint8_t addr, uint8_t data) {
+        if (addr == vcss::GLOBAL_IRQ_STATUS_ADDR) {
             // Write-1-to-Clear (W1C) for VCSS_IRQ_STATUS
-            regs[0x03] &= static_cast<uint8_t>(~(data & 0x0F));
+            regs[vcss::GLOBAL_IRQ_STATUS_ADDR] &= static_cast<uint8_t>(~(data & vcss::IRQ_STATUS_MASK));
             return;
         }
-        if ((reg_idx >= 0x0E) && (reg_idx < 0x40)) {
+        if ((addr >= vcss::UNMAPPED_START_ADDR) && (addr < vcss::UNMAPPED_END_ADDR)) {
             return;
         }
-        regs[reg_idx] = data;
+        regs[addr] = data;
 
-        // Detect write to voice velocity register (offset +3 in voice block 0x40-0x7F)
-        if ((reg_idx >= 0x40) && (reg_idx < 0x80) && ((reg_idx & 0x07) == 0x03)) {
-            uint8_t voice = (reg_idx - 0x40) >> 3;
+        // Detect write to voice velocity register
+        if ((addr >= vcss::VOICE0_ADDR) && (addr < vcss::VOICE_END_ADDR)
+            && ((addr & vcss::VOICE_OFFSET_MASK) == vcss::VOICE_VELOCITY_OFFSET)) {
+            uint8_t voice = static_cast<uint8_t>((addr - vcss::VOICE0_ADDR) / vcss::VOICE_STRIDE);
             pending_note_trigger[voice] = true;
         }
     }
 
+    // Typed register accessors (always route through read/write to preserve hardware semantics)
+    uint8_t read_global(uint8_t global_addr) const {
+        return read(global_addr);
+    }
+    void write_global(uint8_t global_addr, uint8_t data) {
+        write(global_addr, data);
+    }
+
+    uint8_t read_voice(uint8_t voice, uint8_t offset) const {
+        return read(vcss::voice_addr(voice, offset));
+    }
+    void write_voice(uint8_t voice, uint8_t offset, uint8_t data) {
+        write(vcss::voice_addr(voice, offset), data);
+    }
+    void write_voice_pitch(uint8_t voice, uint16_t pitch) {
+        write_voice(voice, vcss::VOICE_PITCH_LO_OFFSET, static_cast<uint8_t>(pitch & 0xFF));
+        write_voice(voice, vcss::VOICE_PITCH_HI_OFFSET, static_cast<uint8_t>((pitch >> 8) & 0xFF));
+    }
+
+    uint8_t read_timbre(uint8_t timbre, uint8_t offset) const {
+        return read(vcss::timbre_addr(timbre, offset));
+    }
+    void write_timbre(uint8_t timbre, uint8_t offset, uint8_t data) {
+        write(vcss::timbre_addr(timbre, offset), data);
+    }
+
+    void write_lfo1_rate(uint16_t rate) {
+        write_global(vcss::GLOBAL_LFO1_RATE_LO_ADDR, static_cast<uint8_t>(rate & 0xFF));
+        write_global(vcss::GLOBAL_LFO1_RATE_HI_ADDR, static_cast<uint8_t>((rate >> 8) & 0xFF));
+    }
+    void write_lfo2_rate(uint16_t rate) {
+        write_global(vcss::GLOBAL_LFO2_RATE_LO_ADDR, static_cast<uint8_t>(rate & 0xFF));
+        write_global(vcss::GLOBAL_LFO2_RATE_HI_ADDR, static_cast<uint8_t>((rate >> 8) & 0xFF));
+    }
+
     bool is_irq_pending() const {
-        bool v0_irq = ((regs[0x02] & 0x01) != 0) && ((regs[0x03] & 0x03) != 0);
-        bool v1_irq = ((regs[0x02] & 0x02) != 0) && ((regs[0x03] & 0x0C) != 0);
+        bool v0_irq = ((regs[vcss::GLOBAL_IRQ_ENABLE_ADDR] & vcss::IRQ_ENABLE_V0_BIT) != 0)
+                   && ((regs[vcss::GLOBAL_IRQ_STATUS_ADDR] & vcss::IRQ_STATUS_V0_MASK) != 0);
+        bool v1_irq = ((regs[vcss::GLOBAL_IRQ_ENABLE_ADDR] & vcss::IRQ_ENABLE_V1_BIT) != 0)
+                   && ((regs[vcss::GLOBAL_IRQ_STATUS_ADDR] & vcss::IRQ_STATUS_V1_MASK) != 0);
         return v0_irq || v1_irq;
     }
 
     // Per-stage TDM helpers (matching RTL frame schedule: latch_globals -> step_voice(0..7) -> step_mix)
     void latch_globals() {
-        latched_master_left = VcssControlLatch::latch_mixer8(regs[0x00]);
-        latched_master_right = VcssControlLatch::latch_mixer8(regs[0x01]);
-        latched_mod_control1 = static_cast<int8_t>(regs[0x04]);
-        latched_mod_control2 = static_cast<int8_t>(regs[0x05]);
-        latched_mod_control3 = static_cast<int8_t>(regs[0x06]);
-        latched_mod_control4 = static_cast<int8_t>(regs[0x07]);
+        latched_master_left = VcssControlLatch::latch_mixer8(regs[vcss::GLOBAL_MASTER_LEFT_ADDR]);
+        latched_master_right = VcssControlLatch::latch_mixer8(regs[vcss::GLOBAL_MASTER_RIGHT_ADDR]);
+        latched_mod_control1 = static_cast<int8_t>(regs[vcss::GLOBAL_MOD_CONTROL1_ADDR]);
+        latched_mod_control2 = static_cast<int8_t>(regs[vcss::GLOBAL_MOD_CONTROL2_ADDR]);
+        latched_mod_control3 = static_cast<int8_t>(regs[vcss::GLOBAL_MOD_CONTROL3_ADDR]);
+        latched_mod_control4 = static_cast<int8_t>(regs[vcss::GLOBAL_MOD_CONTROL4_ADDR]);
 
-        uint16_t lfo1_rate = regs[0x09] | (static_cast<uint16_t>(regs[0x0A]) << 8);
-        uint8_t lfo1_wave = regs[0x08] & 0x03;
+        uint16_t lfo1_rate = regs[vcss::GLOBAL_LFO1_RATE_LO_ADDR]
+                           | (static_cast<uint16_t>(regs[vcss::GLOBAL_LFO1_RATE_HI_ADDR]) << 8);
+        uint8_t lfo1_wave = regs[vcss::GLOBAL_LFO1_WAVE_ADDR] & vcss::LFO_WAVE_MASK;
         lfo1.tick(lfo1_rate);
         latched_lfo1 = lfo1.get_output(lfo1_wave);
 
-        uint16_t lfo2_rate = regs[0x0C] | (static_cast<uint16_t>(regs[0x0D]) << 8);
-        uint8_t lfo2_wave = regs[0x0B] & 0x03;
+        uint16_t lfo2_rate = regs[vcss::GLOBAL_LFO2_RATE_LO_ADDR]
+                           | (static_cast<uint16_t>(regs[vcss::GLOBAL_LFO2_RATE_HI_ADDR]) << 8);
+        uint8_t lfo2_wave = regs[vcss::GLOBAL_LFO2_WAVE_ADDR] & vcss::LFO_WAVE_MASK;
         lfo2.tick(lfo2_rate);
         latched_lfo2 = lfo2.get_output(lfo2_wave);
     }
@@ -146,7 +188,7 @@ public:
 
         uint8_t irq_events = 0;
         voice_samples[voice] = voice_engine.step(voice, note_trigger, vcfg, tcfg, minp, wave_ram, irq_events);
-        regs[0x03] = (regs[0x03] | irq_events) & 0x0F;
+        regs[vcss::GLOBAL_IRQ_STATUS_ADDR] = (regs[vcss::GLOBAL_IRQ_STATUS_ADDR] | irq_events) & vcss::IRQ_STATUS_MASK;
     }
 
     VcssMixer::StereoSample step_mix() {
