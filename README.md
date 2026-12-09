@@ -63,7 +63,7 @@ synth.write_timbre(0, vcss::TIMBRE_OSC1_RELEASE_OFFSET, 40);
 synth.write_timbre(0, vcss::TIMBRE_OSC1_LEVEL_OFFSET, vcss::LEVEL_UNITY);
 
 // Pitch = A4 (440 Hz -> 2403 = 0x0963), Velocity = 127
-synth.write_voice_pitch(0, 0x0963);
+synth.write_voice(0, vcss::VOICE_PITCH_OFFSET, 0x0963);
 synth.write_voice(0, vcss::VOICE_VELOCITY_OFFSET, 127);
 
 // Generate 48 kHz stereo PCM samples

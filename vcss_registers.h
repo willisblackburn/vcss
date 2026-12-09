@@ -3,8 +3,11 @@
 #include <cstdint>
 
 // Vintage Computer Sound Synthesizer (VCSS) Register Map & Field Definitions
-// Distinguishes absolute register addresses (*_ADDR) from per-voice / per-timbre
-// block offsets (*_OFFSET), plus bitfield masks, shifts, and enumerated values.
+//
+// Typed register descriptors distinguish region (Global / Voice / Timbre),
+// representation (absolute address vs. block offset), and width (8-bit vs. 16-bit
+// little-endian register pair), enabling type-safe overloaded read/write methods
+// on VcssSynthesizer.
 namespace vcss {
 
 // Hardware dimensions & audio rate
@@ -25,22 +28,36 @@ constexpr uint8_t VOICE_END_ADDR      = 0x80;
 constexpr uint8_t TIMBRE0_ADDR        = 0x80;
 
 // -----------------------------------------------------------------------------
+// Strongly-Typed Register Descriptors (8-bit and 16-bit little-endian pairs)
+// -----------------------------------------------------------------------------
+struct GlobalReg8  { uint8_t addr; };
+struct GlobalReg16 { uint8_t addr; };
+
+struct VoiceReg8   { uint8_t offset; };
+struct VoiceReg16  { uint8_t offset; };
+
+struct TimbreReg8  { uint8_t offset; };
+struct TimbreReg16 { uint8_t offset; };
+
+// -----------------------------------------------------------------------------
 // Global Register Addresses ($00 - $0D)
 // -----------------------------------------------------------------------------
-constexpr uint8_t GLOBAL_MASTER_LEFT_ADDR   = 0x00;
-constexpr uint8_t GLOBAL_MASTER_RIGHT_ADDR  = 0x01;
-constexpr uint8_t GLOBAL_IRQ_ENABLE_ADDR    = 0x02;
-constexpr uint8_t GLOBAL_IRQ_STATUS_ADDR    = 0x03;
-constexpr uint8_t GLOBAL_MOD_CONTROL1_ADDR  = 0x04;
-constexpr uint8_t GLOBAL_MOD_CONTROL2_ADDR  = 0x05;
-constexpr uint8_t GLOBAL_MOD_CONTROL3_ADDR  = 0x06;
-constexpr uint8_t GLOBAL_MOD_CONTROL4_ADDR  = 0x07;
-constexpr uint8_t GLOBAL_LFO1_WAVE_ADDR     = 0x08;
-constexpr uint8_t GLOBAL_LFO1_RATE_LO_ADDR  = 0x09;
-constexpr uint8_t GLOBAL_LFO1_RATE_HI_ADDR  = 0x0A;
-constexpr uint8_t GLOBAL_LFO2_WAVE_ADDR     = 0x0B;
-constexpr uint8_t GLOBAL_LFO2_RATE_LO_ADDR  = 0x0C;
-constexpr uint8_t GLOBAL_LFO2_RATE_HI_ADDR  = 0x0D;
+constexpr GlobalReg8  GLOBAL_MASTER_LEFT_ADDR   = {0x00};
+constexpr GlobalReg8  GLOBAL_MASTER_RIGHT_ADDR  = {0x01};
+constexpr GlobalReg8  GLOBAL_IRQ_ENABLE_ADDR    = {0x02};
+constexpr GlobalReg8  GLOBAL_IRQ_STATUS_ADDR    = {0x03};
+constexpr GlobalReg8  GLOBAL_MOD_CONTROL1_ADDR  = {0x04};
+constexpr GlobalReg8  GLOBAL_MOD_CONTROL2_ADDR  = {0x05};
+constexpr GlobalReg8  GLOBAL_MOD_CONTROL3_ADDR  = {0x06};
+constexpr GlobalReg8  GLOBAL_MOD_CONTROL4_ADDR  = {0x07};
+constexpr GlobalReg8  GLOBAL_LFO1_WAVE_ADDR     = {0x08};
+constexpr GlobalReg16 GLOBAL_LFO1_RATE_ADDR     = {0x09};
+constexpr GlobalReg8  GLOBAL_LFO1_RATE_LO_ADDR  = {0x09};
+constexpr GlobalReg8  GLOBAL_LFO1_RATE_HI_ADDR  = {0x0A};
+constexpr GlobalReg8  GLOBAL_LFO2_WAVE_ADDR     = {0x0B};
+constexpr GlobalReg16 GLOBAL_LFO2_RATE_ADDR     = {0x0C};
+constexpr GlobalReg8  GLOBAL_LFO2_RATE_LO_ADDR  = {0x0C};
+constexpr GlobalReg8  GLOBAL_LFO2_RATE_HI_ADDR  = {0x0D};
 
 // Global register masks
 constexpr uint8_t IRQ_ENABLE_V0_BIT  = 0x01;
@@ -53,14 +70,15 @@ constexpr uint8_t LFO_WAVE_MASK      = 0x03;
 // -----------------------------------------------------------------------------
 // Voice Register Offsets (relative to VOICE0_ADDR + voice * VOICE_STRIDE)
 // -----------------------------------------------------------------------------
-constexpr uint8_t VOICE_PITCH_LO_OFFSET     = 0;
-constexpr uint8_t VOICE_PITCH_HI_OFFSET     = 1;
-constexpr uint8_t VOICE_TIMBRE_STYLE_OFFSET = 2;
-constexpr uint8_t VOICE_VELOCITY_OFFSET     = 3;
-constexpr uint8_t VOICE_LEFT_LEVEL_OFFSET   = 4;
-constexpr uint8_t VOICE_RIGHT_LEVEL_OFFSET  = 5;
-constexpr uint8_t VOICE_STATUS_OFFSET       = 6;
-constexpr uint8_t VOICE_MOD_OFFSET          = 7;
+constexpr VoiceReg16 VOICE_PITCH_OFFSET        = {0};
+constexpr VoiceReg8  VOICE_PITCH_LO_OFFSET     = {0};
+constexpr VoiceReg8  VOICE_PITCH_HI_OFFSET     = {1};
+constexpr VoiceReg8  VOICE_TIMBRE_STYLE_OFFSET = {2};
+constexpr VoiceReg8  VOICE_VELOCITY_OFFSET     = {3};
+constexpr VoiceReg8  VOICE_LEFT_LEVEL_OFFSET   = {4};
+constexpr VoiceReg8  VOICE_RIGHT_LEVEL_OFFSET  = {5};
+constexpr VoiceReg8  VOICE_STATUS_OFFSET       = {6};
+constexpr VoiceReg8  VOICE_MOD_OFFSET          = {7};
 
 // Voice register masks & shifts
 constexpr uint8_t VOICE_OFFSET_MASK      = 0x07;
@@ -73,38 +91,39 @@ constexpr uint8_t VOICE_LEGATO_BIT       = 0x80;
 // -----------------------------------------------------------------------------
 // Timbre Register Offsets (relative to TIMBRE0_ADDR + timbre * TIMBRE_STRIDE)
 // -----------------------------------------------------------------------------
-constexpr uint8_t TIMBRE_OSC1_WAVE_SHAPE_OFFSET = 0;
-constexpr uint8_t TIMBRE_OSC1_ATTACK_OFFSET     = 1;
-constexpr uint8_t TIMBRE_OSC1_DECAY_OFFSET      = 2;
-constexpr uint8_t TIMBRE_OSC1_SUSTAIN_OFFSET    = 3;
-constexpr uint8_t TIMBRE_OSC1_RELEASE_OFFSET    = 4;
-constexpr uint8_t TIMBRE_OSC1_LEVEL_OFFSET      = 5;
-constexpr uint8_t TIMBRE_OSC2_DETUNE_LO_OFFSET  = 6;
-constexpr uint8_t TIMBRE_OSC2_DETUNE_HI_OFFSET  = 7;
-constexpr uint8_t TIMBRE_OSC2_WAVE_SHAPE_OFFSET = 8;
-constexpr uint8_t TIMBRE_OSC2_ATTACK_OFFSET     = 9;
-constexpr uint8_t TIMBRE_OSC2_DECAY_OFFSET      = 10;
-constexpr uint8_t TIMBRE_OSC2_SUSTAIN_OFFSET    = 11;
-constexpr uint8_t TIMBRE_OSC2_RELEASE_OFFSET    = 12;
-constexpr uint8_t TIMBRE_OSC2_LEVEL_OFFSET      = 13;
-constexpr uint8_t TIMBRE_FM_DEPTH_OFFSET        = 14;
-constexpr uint8_t TIMBRE_FEEDBACK_DEPTH_OFFSET  = 15;
-constexpr uint8_t TIMBRE_NOISE_LEVEL_OFFSET     = 16;
-constexpr uint8_t TIMBRE_RING_LEVEL_OFFSET      = 17;
-constexpr uint8_t TIMBRE_OPTIONS_OFFSET         = 18;
-constexpr uint8_t TIMBRE_FILTER_MODE_OFFSET     = 19;
-constexpr uint8_t TIMBRE_FILTER_CUTOFF_OFFSET   = 20;
-constexpr uint8_t TIMBRE_FILTER_RESONANCE_OFFSET = 21;
-constexpr uint8_t TIMBRE_FILTER_DRIVE_OFFSET    = 22;
-constexpr uint8_t TIMBRE_EG2_DEST_OFFSET        = 23;
-constexpr uint8_t TIMBRE_MOD1_ROUTE_OFFSET      = 24;
-constexpr uint8_t TIMBRE_MOD1_DEPTH_OFFSET      = 25;
-constexpr uint8_t TIMBRE_MOD2_ROUTE_OFFSET      = 26;
-constexpr uint8_t TIMBRE_MOD2_DEPTH_OFFSET      = 27;
-constexpr uint8_t TIMBRE_MOD3_ROUTE_OFFSET      = 28;
-constexpr uint8_t TIMBRE_MOD3_DEPTH_OFFSET      = 29;
-constexpr uint8_t TIMBRE_MOD4_ROUTE_OFFSET      = 30;
-constexpr uint8_t TIMBRE_MOD4_DEPTH_OFFSET      = 31;
+constexpr TimbreReg8  TIMBRE_OSC1_WAVE_SHAPE_OFFSET  = {0};
+constexpr TimbreReg8  TIMBRE_OSC1_ATTACK_OFFSET      = {1};
+constexpr TimbreReg8  TIMBRE_OSC1_DECAY_OFFSET       = {2};
+constexpr TimbreReg8  TIMBRE_OSC1_SUSTAIN_OFFSET     = {3};
+constexpr TimbreReg8  TIMBRE_OSC1_RELEASE_OFFSET     = {4};
+constexpr TimbreReg8  TIMBRE_OSC1_LEVEL_OFFSET       = {5};
+constexpr TimbreReg16 TIMBRE_OSC2_DETUNE_OFFSET      = {6};
+constexpr TimbreReg8  TIMBRE_OSC2_DETUNE_LO_OFFSET   = {6};
+constexpr TimbreReg8  TIMBRE_OSC2_DETUNE_HI_OFFSET   = {7};
+constexpr TimbreReg8  TIMBRE_OSC2_WAVE_SHAPE_OFFSET  = {8};
+constexpr TimbreReg8  TIMBRE_OSC2_ATTACK_OFFSET      = {9};
+constexpr TimbreReg8  TIMBRE_OSC2_DECAY_OFFSET       = {10};
+constexpr TimbreReg8  TIMBRE_OSC2_SUSTAIN_OFFSET     = {11};
+constexpr TimbreReg8  TIMBRE_OSC2_RELEASE_OFFSET     = {12};
+constexpr TimbreReg8  TIMBRE_OSC2_LEVEL_OFFSET       = {13};
+constexpr TimbreReg8  TIMBRE_FM_DEPTH_OFFSET         = {14};
+constexpr TimbreReg8  TIMBRE_FEEDBACK_DEPTH_OFFSET   = {15};
+constexpr TimbreReg8  TIMBRE_NOISE_LEVEL_OFFSET      = {16};
+constexpr TimbreReg8  TIMBRE_RING_LEVEL_OFFSET       = {17};
+constexpr TimbreReg8  TIMBRE_OPTIONS_OFFSET          = {18};
+constexpr TimbreReg8  TIMBRE_FILTER_MODE_OFFSET      = {19};
+constexpr TimbreReg8  TIMBRE_FILTER_CUTOFF_OFFSET    = {20};
+constexpr TimbreReg8  TIMBRE_FILTER_RESONANCE_OFFSET = {21};
+constexpr TimbreReg8  TIMBRE_FILTER_DRIVE_OFFSET     = {22};
+constexpr TimbreReg8  TIMBRE_EG2_DEST_OFFSET         = {23};
+constexpr TimbreReg8  TIMBRE_MOD1_ROUTE_OFFSET       = {24};
+constexpr TimbreReg8  TIMBRE_MOD1_DEPTH_OFFSET       = {25};
+constexpr TimbreReg8  TIMBRE_MOD2_ROUTE_OFFSET       = {26};
+constexpr TimbreReg8  TIMBRE_MOD2_DEPTH_OFFSET       = {27};
+constexpr TimbreReg8  TIMBRE_MOD3_ROUTE_OFFSET       = {28};
+constexpr TimbreReg8  TIMBRE_MOD3_DEPTH_OFFSET       = {29};
+constexpr TimbreReg8  TIMBRE_MOD4_ROUTE_OFFSET       = {30};
+constexpr TimbreReg8  TIMBRE_MOD4_DEPTH_OFFSET       = {31};
 
 // Timbre bitfield masks & shifts
 constexpr uint8_t TIMBRE_OFFSET_MASK      = 0x1F;
@@ -221,12 +240,28 @@ constexpr inline uint8_t voice_addr(uint8_t voice, uint8_t offset) {
     return static_cast<uint8_t>(voice_base_addr(voice) + (offset & VOICE_OFFSET_MASK));
 }
 
+constexpr inline uint8_t voice_addr(uint8_t voice, VoiceReg8 reg) {
+    return voice_addr(voice, reg.offset);
+}
+
+constexpr inline uint8_t voice_addr(uint8_t voice, VoiceReg16 reg) {
+    return voice_addr(voice, reg.offset);
+}
+
 constexpr inline uint8_t timbre_base_addr(uint8_t timbre) {
     return static_cast<uint8_t>(TIMBRE0_ADDR + ((timbre & 0x03) * TIMBRE_STRIDE));
 }
 
 constexpr inline uint8_t timbre_addr(uint8_t timbre, uint8_t offset) {
     return static_cast<uint8_t>(timbre_base_addr(timbre) + (offset & TIMBRE_OFFSET_MASK));
+}
+
+constexpr inline uint8_t timbre_addr(uint8_t timbre, TimbreReg8 reg) {
+    return timbre_addr(timbre, reg.offset);
+}
+
+constexpr inline uint8_t timbre_addr(uint8_t timbre, TimbreReg16 reg) {
+    return timbre_addr(timbre, reg.offset);
 }
 
 constexpr inline uint8_t pack_wave_shape(uint8_t wave, uint8_t shape) {
