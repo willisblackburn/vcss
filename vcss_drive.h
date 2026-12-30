@@ -1,12 +1,12 @@
 #pragma once
 
 #include <cstdint>
-#include "vcss_float_to_fixed.h"
+#include "vcss_log_to_linear.h"
 
 // VC83 Sound Synthesizer Drive and Wavefolder Stage
 // Applies input drive amplification and wavefolding.
 // Input: signal_i (Q3.18, 21-bit signed)
-// Drive: drive (DUF4.3+8, 7-bit unsigned, valid range 0..96; 64 = 1.0X, 96 = 16.0X)
+// Drive: drive (ULQ4.3+8, 7-bit unsigned, valid range 0..96; 64 = 1.0X, 96 = 16.0X)
 // Output: signal_o (Q1.15, 16-bit signed)
 class VcssDrive {
 public:
@@ -15,10 +15,10 @@ public:
         int32_t sig21 = (signal_i << 11) >> 11;
         int32_t sig_q3_15 = sig21 >> 3;
 
-        // Decode 7-bit DUF4.3+8 drive (valid range 0..96) to UQ5.10 and slice to UQ5.8 (0..4096)
+        // Decode 7-bit ULQ4.3+8 drive (valid range 0..96) to UQ5.8 (0..4096) via ULQ4.7+8 -> UQ5.14 slice
         uint32_t d7 = drive & 0x7Fu;
         int32_t drive_fixed = static_cast<int32_t>(
-            VcssFloatToFixed<4, 3, 8, 15, 10, true>::convert(d7) >> 2);
+            (VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(d7 << 4) >> 6) & 0x1FFFu);
 
         // Multiply: Q3.15 * Q6.8 -> Q9.23 format (32-bit signed product)
         int32_t drive_prod = sig_q3_15 * drive_fixed;

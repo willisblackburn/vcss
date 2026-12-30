@@ -7,7 +7,7 @@
 #include "vcss_envelope_generator.h"
 #include "vcss_oscillator.h"
 #include "vcss_mod_matrix.h"
-#include "vcss_float_to_fixed.h"
+#include "vcss_log_to_linear.h"
 
 // VC83 Sound Synthesizer Single Voice Channel
 // Implements complete voice signal processing pipeline:
@@ -50,10 +50,10 @@ public:
         uint8_t osc2_level;          // 7-bit UQ0.7
         uint8_t osc2_mode = 0;       // 0=Sync, 1=One-shot, 2=Random, 3=Free run
 
-        uint16_t freq_mod_depth;     // 9-bit DUF4.5+6 (0..256)
-        uint16_t feedback_depth;     // 9-bit DUF4.5+7 (0..256)
-        uint8_t noise_level;         // 7-bit DUF4.3+8
-        uint8_t ring_level;          // 7-bit DUF4.3+8
+        uint16_t freq_mod_depth;     // 9-bit ULQ4.5+6 (0..256)
+        uint16_t feedback_depth;     // 9-bit ULQ4.5+7 (0..256)
+        uint8_t noise_level;         // 7-bit ULQ4.3+8
+        uint8_t ring_level;          // 7-bit ULQ4.3+8
 
         uint8_t filter_type;         // 3-bit
         bool    filter_enable;
@@ -92,7 +92,7 @@ public:
     }
 
     void reset() {
-        current_rate.fill(0);
+        current_pitch.fill(0);
         target_note.fill(0);
         latched_velocity.fill(0);
         latched_random.fill(0);
@@ -140,17 +140,19 @@ public:
         uint16_t eff_target_note = target_note[voice];
         uint8_t eff_velocity = latched_velocity[voice];
 
-        // 1. Portamento arming and frequency slide calculation
+        // 1. Portamento arming and ULQ4.20 log-pitch slide calculation
         if (vcfg.portamento == 0) {
             porta_armed[voice] = false;
-            current_rate[voice] = static_cast<uint32_t>(eff_target_note) << 6;
+            current_pitch[voice] = static_cast<uint32_t>(eff_target_note) << 8;
         } else if (note_on && !porta_armed[voice]) {
             porta_armed[voice] = true;
-            current_rate[voice] = static_cast<uint32_t>(eff_target_note) << 6;
+            current_pitch[voice] = static_cast<uint32_t>(eff_target_note) << 8;
         } else {
-            uint8_t shift_val = 16 - (vcfg.portamento >> 2);
-            int32_t diff = (static_cast<int32_t>(eff_target_note) << 6) - static_cast<int32_t>(current_rate[voice]);
-            current_rate[voice] = (current_rate[voice] + (diff >> shift_val)) & 0xFFFFFF;
+            int64_t porta_power = 1LL << (vcfg.portamento >> 2);
+            int64_t target_q20 = static_cast<int64_t>(eff_target_note) << 8;
+            int64_t cur_q20 = static_cast<int64_t>(current_pitch[voice]);
+            int64_t next_full = (cur_q20 << 16) + (target_q20 - cur_q20) * porta_power;
+            current_pitch[voice] = static_cast<uint32_t>((next_full >> 16) & 0xFFFFFFLL);
         }
 
         // 2. Advance Envelope Generators (EG1 for amplitude, EG2 for modulation)
@@ -187,12 +189,15 @@ public:
 
         // 3. Current per-voice LFSR noise and linear-decoded EGs for modulation matrix
         int16_t mod_noise_signal = static_cast<int16_t>((lfsr[voice] >> 1) & 0xFFFF);
-        uint16_t eg1_src_fixed = static_cast<uint16_t>(VcssFloatToFixed<4, 7, 8, 15, 14, true>::convert(eg1_level & 0x7FFu));
-        uint16_t eg2_src_fixed = static_cast<uint16_t>(VcssFloatToFixed<4, 7, 8, 15, 14, true>::convert(eg2_level & 0x7FFu));
+        uint16_t eg1_src_fixed = static_cast<uint16_t>(
+            VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eg1_level & 0x7FFu) & 0x7FFFu);
+        uint16_t eg2_src_fixed = static_cast<uint16_t>(
+            VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eg2_level & 0x7FFu) & 0x7FFFu);
 
         // 4. Evaluate Modulation Matrix in Q2.15 Standard Potentiometer space
         VcssModMatrix::Sources m_src;
-        m_src.rate = current_rate[voice] & 0xFFFFFFu;
+        uint16_t cur_pitch16 = static_cast<uint16_t>((current_pitch[voice] >> 8) & 0xFFFFu);
+        m_src.log_pitch = cur_pitch16;
         m_src.velocity = eff_velocity;
         m_src.random = latched_random[voice];
         m_src.eg1 = eg1_src_fixed;
@@ -248,11 +253,11 @@ public:
 
         uint16_t eg2_lvl9 = (eg2_level >> 2) & 0x1FFu;
         uint16_t eg2_atten9 = static_cast<uint16_t>(256u - eg2_lvl9);
-        auto scale_depth9 = [&](bool enable, uint16_t duf9) -> uint16_t {
-            duf9 &= 0x1FFu;
-            if (!enable) return duf9;
-            if (duf9 == 0 || eg2_lvl9 == 0 || duf9 <= eg2_atten9) return 0u;
-            return static_cast<uint16_t>(duf9 - eg2_atten9);
+        auto scale_depth9 = [&](bool enable, uint16_t depth9) -> uint16_t {
+            depth9 &= 0x1FFu;
+            if (!enable) return depth9;
+            if (depth9 == 0 || eg2_lvl9 == 0 || depth9 <= eg2_atten9) return 0u;
+            return static_cast<uint16_t>(depth9 - eg2_atten9);
         };
 
         uint8_t eff_osc1_level = scale_level7((tcfg.eg2_dest & 0x01) != 0, mod_out.osc1_level);
@@ -262,45 +267,42 @@ public:
         uint8_t eff_noise_level = scale_level7((tcfg.eg2_dest & 0x10) != 0, tcfg.noise_level);
         uint8_t eff_ring_level = scale_level7((tcfg.eg2_dest & 0x20) != 0, tcfg.ring_level);
 
-        // 6. Combine shared PITCH + individual detunes in Q2.15 [-32768, +32768] and evaluate 2^x - 1
+        // 6. Combine shared PITCH + individual detunes in log domain (ULQ5.12) and convert via 4-stage DSP
         auto clamp_q2_15 = [](int32_t v) -> int32_t {
             if (v < -32768) return -32768;
             if (v > 32768)  return 32768;
             return v;
         };
 
-        auto calc_detune = [&](int32_t detune_x) -> uint32_t {
-            int64_t x = detune_x;
-            int64_t val_2 = ((x * 1638) >> 15) + 8192;
-            int64_t val_4 = ((x * val_2) >> 15) + 22938;
-            int64_t val_5 = (x * val_4) >> 15;
-            int64_t rate64 = static_cast<int64_t>(current_rate[voice]);
-            int64_t base_rate_sum = ((rate64 << 15) + rate64 * val_5) >> 15;
-            return (base_rate_sum < 0) ? 0u : (static_cast<uint32_t>(base_rate_sum) & 0xFFFFFFu);
+        auto clamp_log_pitch = [](int32_t v) -> uint32_t {
+            if (v < 1) return 1u;
+            if (v > 73728) return 73728u;
+            return static_cast<uint32_t>(v);
         };
 
         int32_t eff_osc1_detune = clamp_q2_15(mod_out.pitch + mod_out.osc1_detune);
         int32_t eff_osc2_detune = clamp_q2_15(mod_out.pitch + mod_out.osc2_detune);
 
-        uint32_t osc1_target_rate = calc_detune(eff_osc1_detune) & 0xFFFFFFu;
-        uint32_t osc2_base_rate = calc_detune(eff_osc2_detune);
-        uint32_t osc2_target_rate;
-        if (tcfg.osc2_octave >= 0) {
-            osc2_target_rate = (osc2_base_rate << tcfg.osc2_octave) & 0xFFFFFF;
-        } else {
-            osc2_target_rate = (osc2_base_rate >> (-tcfg.osc2_octave)) & 0xFFFFFF;
-        }
+        int32_t osc1_log_sum = static_cast<int32_t>(cur_pitch16) + (eff_osc1_detune >> 3);
+        int32_t osc2_log_sum = static_cast<int32_t>(cur_pitch16) + (eff_osc2_detune >> 3) +
+                               (static_cast<int32_t>(tcfg.osc2_octave) << 12);
 
-        // Decode 9-bit DUF4.5+6 FM depth (UQ3.11) and DUF4.5+7 Feedback depth (UQ2.12)
-        uint32_t fm_depth_fixed = VcssFloatToFixed<4, 5, 6, 14, 11, true>::convert(eff_freq_mod_depth);
-        uint32_t fb_depth_fixed = VcssFloatToFixed<4, 5, 7, 14, 12, true>::convert(eff_feedback_depth);
+        bool pitch_zero = (cur_pitch16 == 0u);
+        uint32_t osc1_target_rate = VcssLogToLinear<5, 12, 0, 24, 6, 4, true, true>::convert(
+            clamp_log_pitch(osc1_log_sum), pitch_zero);
+        uint32_t osc2_target_rate = VcssLogToLinear<5, 12, 0, 24, 6, 4, true, true>::convert(
+            clamp_log_pitch(osc2_log_sum), pitch_zero);
 
-        // Decode 7-bit DUF4.3+8 audio levels to UQ1.10 (0..1024) and 11-bit EG1 DUF4.7+8 to UQ1.14 (0..16384)
-        int32_t osc1_lvl_fixed  = static_cast<int32_t>(VcssFloatToFixed<4, 3, 8, 11, 10, true>::convert(eff_osc1_level));
-        int32_t osc2_lvl_fixed  = static_cast<int32_t>(VcssFloatToFixed<4, 3, 8, 11, 10, true>::convert(eff_osc2_level));
-        int32_t noise_lvl_fixed = static_cast<int32_t>(VcssFloatToFixed<4, 3, 8, 11, 10, true>::convert(eff_noise_level));
-        int32_t ring_lvl_fixed  = static_cast<int32_t>(VcssFloatToFixed<4, 3, 8, 11, 10, true>::convert(eff_ring_level));
-        int32_t eg1_vca_fixed   = static_cast<int32_t>(VcssFloatToFixed<4, 7, 8, 15, 14, true>::convert(eff_eg1_level & 0x7FFu));
+        // Decode 9-bit ULQ4.5+6 FM depth (UQ3.11) and ULQ4.5+7 Feedback depth (UQ2.12) via ULQ4.7+8 -> UQ5.14 slice
+        uint32_t fm_depth_fixed = (VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_freq_mod_depth << 2) >> 1) & 0x3FFFu;
+        uint32_t fb_depth_fixed = (VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_feedback_depth << 2) >> 1) & 0x3FFFu;
+
+        // Decode 7-bit ULQ4.3+8 audio levels to UQ1.10 (0..1024) and 11-bit EG1 ULQ4.7+8 to UQ1.14 (0..16384)
+        int32_t osc1_lvl_fixed  = static_cast<int32_t>((VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_osc1_level << 4) >> 4) & 0x7FFu);
+        int32_t osc2_lvl_fixed  = static_cast<int32_t>((VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_osc2_level << 4) >> 4) & 0x7FFu);
+        int32_t noise_lvl_fixed = static_cast<int32_t>((VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_noise_level << 4) >> 4) & 0x7FFu);
+        int32_t ring_lvl_fixed  = static_cast<int32_t>((VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_ring_level << 4) >> 4) & 0x7FFu);
+        int32_t eg1_vca_fixed   = static_cast<int32_t>(VcssLogToLinear<4, 7, 8, 19, 14, 2, true, true>::convert(eff_eg1_level & 0x7FFu) & 0x7FFFu);
 
         // 7. 4x Oversampling audio loop (192 kHz)
         std::array<int16_t, 4> sub_samples{};
@@ -418,7 +420,7 @@ private:
         return clamp16(ring_dc_shifted);
     }
 
-    std::array<uint32_t, 8> current_rate;
+    std::array<uint32_t, 8> current_pitch;
     std::array<uint16_t, 8> target_note;
     std::array<uint8_t, 8> latched_velocity;
     std::array<int16_t, 8> latched_random;

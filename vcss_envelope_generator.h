@@ -2,9 +2,10 @@
 
 #include <cstdint>
 #include <array>
+#include "vcss_log_to_linear.h"
 
 // VC83 Envelope Generator
-// Logarithmic DUF4.23+8 ADSR envelope with 6-bit UF4.2 rates, octave-boosted
+// Logarithmic ULQ4.23+8 ADSR envelope with 6-bit ULQ4.2 rates, octave-boosted
 // linear-amplitude attack, constant-dB/sec decay/release, auto-release, and legato.
 class VcssEnvelopeGenerator {
 public:
@@ -46,24 +47,24 @@ public:
         }
 
         uint32_t cur_exp = (accumulator[voice] >> 23) & 0xFu;
-        uint32_t rate_exp = (active_rate >> 2) & 0xFu;
-        uint32_t shift_amt;
+        uint32_t attack_shift;
         if (state[voice] == ST_ATTACK) {
             if (cur_exp <= 1) {
-                shift_amt = rate_exp + 6;
+                attack_shift = 6;
             } else if (cur_exp >= 7) {
-                shift_amt = rate_exp;
+                attack_shift = 0;
             } else {
-                shift_amt = rate_exp + (7 - cur_exp);
+                attack_shift = 7 - cur_exp;
             }
         } else {
-            shift_amt = rate_exp + 2;
+            attack_shift = 2;
         }
 
-        int32_t sig_val = 16 + ((active_rate & 0x3) << 2);
-        int32_t signed_sig = (state[voice] == ST_ATTACK) ? sig_val : -sig_val;
-        int32_t exp_power = 1 << shift_amt;
-        int32_t next_acc = static_cast<int32_t>(accumulator[voice]) + signed_sig * exp_power;
+        uint32_t rate_step_raw = VcssLogToLinear<4, 2, 0, 22, 4, 2, false, true>::convert(active_rate);
+        int32_t step_mag = static_cast<int32_t>(rate_step_raw << attack_shift);
+        int32_t next_acc = (state[voice] == ST_ATTACK)
+            ? (static_cast<int32_t>(accumulator[voice]) + step_mag)
+            : (static_cast<int32_t>(accumulator[voice]) - step_mag);
         uint32_t sustain_target = (static_cast<uint32_t>(sustain_level & 0x7F) << 20) & 0x7FFFFFFu;
 
         if (note_start) {
@@ -124,7 +125,7 @@ public:
             }
         }
 
-        // Level output is 11 MSBs of 27-bit accumulator in DUF4.7+8 format (0..1024)
+        // Level output is 11 MSBs of 27-bit accumulator in ULQ4.7+8 format (0..1024)
         return static_cast<uint16_t>(accumulator[voice] >> 16);
     }
 

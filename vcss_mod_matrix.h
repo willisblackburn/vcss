@@ -9,7 +9,7 @@
 class VcssModMatrix {
 public:
     struct Sources {
-        uint32_t rate = 0;         // 24-bit UQ0.24
+        uint16_t log_pitch = 0;    // 16-bit ULQ4.12 post-portamento log pitch
         uint8_t  velocity = 0;     // 7-bit (0..127)
         int16_t  random = 0;       // Q1.15
         uint16_t eg1 = 0;          // 15-bit UQ1.14 (0..16384)
@@ -26,15 +26,15 @@ public:
     };
 
     struct InitialDestinations {
-        uint8_t  osc1_level = 0;          // 7-bit DUF4.3+8 (0..64)
-        uint8_t  osc2_level = 0;          // 7-bit DUF4.3+8 (0..64)
+        uint8_t  osc1_level = 0;          // 7-bit ULQ4.3+8 (0..64)
+        uint8_t  osc2_level = 0;          // 7-bit ULQ4.3+8 (0..64)
         uint8_t  osc1_shape = 0;          // 4-bit (0..15)
         uint8_t  osc2_shape = 0;          // 4-bit (0..15)
-        uint16_t freq_mod_depth = 0;      // 9-bit DUF4.5+6 (0..256)
-        uint16_t feedback_depth = 0;      // 9-bit DUF4.5+7 (0..256)
-        uint8_t  filter_cutoff = 0;       // 8-bit DUF3.5+8 (0..255)
-        uint8_t  filter_resonance = 0;    // 8-bit DUF1.7+1 (0..255)
-        uint8_t  filter_drive = 0;        // 7-bit DUF4.3+8 (0..127, capped at 96)
+        uint16_t freq_mod_depth = 0;      // 9-bit ULQ4.5+6 (0..256)
+        uint16_t feedback_depth = 0;      // 9-bit ULQ4.5+7 (0..256)
+        uint8_t  filter_cutoff = 0;       // 8-bit ULQ3.5+8 (0..255)
+        uint8_t  filter_resonance = 0;    // 8-bit UQ1.7 linear (0..255)
+        uint8_t  filter_drive = 0;        // 7-bit ULQ4.3+8 (0..127, capped at 96)
         int16_t  initial_osc2_detune = 0; // 16-bit signed Q1.15 (-32768..+32767)
     };
 
@@ -50,16 +50,16 @@ public:
     };
 
     struct Outputs {
-        uint16_t voice_level = 0;      // 11-bit DUF4.7+8 (0..1024)
-        uint8_t  osc1_level = 0;       // 7-bit DUF4.3+8 (0..64)
-        uint8_t  osc2_level = 0;       // 7-bit DUF4.3+8 (0..64)
+        uint16_t voice_level = 0;      // 11-bit ULQ4.7+8 (0..1024)
+        uint8_t  osc1_level = 0;       // 7-bit ULQ4.3+8 (0..64)
+        uint8_t  osc2_level = 0;       // 7-bit ULQ4.3+8 (0..64)
         uint8_t  osc1_shape = 0;       // 8-bit (0..255)
         uint8_t  osc2_shape = 0;       // 8-bit (0..255)
-        uint16_t freq_mod_depth = 0;   // 9-bit DUF4.5+6 (0..256)
-        uint16_t feedback_depth = 0;   // 9-bit DUF4.5+7 (0..256)
-        uint8_t  filter_cutoff = 0;    // 8-bit DUF3.5+8 (0..255)
-        uint8_t  filter_resonance = 0; // 8-bit DUF1.7+1 (0..255)
-        uint8_t  filter_drive = 0;     // 7-bit DUF4.3+8 (0..96)
+        uint16_t freq_mod_depth = 0;   // 9-bit ULQ4.5+6 (0..256)
+        uint16_t feedback_depth = 0;   // 9-bit ULQ4.5+7 (0..256)
+        uint8_t  filter_cutoff = 0;    // 8-bit ULQ3.5+8 (0..255)
+        uint8_t  filter_resonance = 0; // 8-bit linear UQ1.7 (0..255)
+        uint8_t  filter_drive = 0;     // 7-bit ULQ4.3+8 (0..96)
         int32_t  pitch = 0;            // Signed 17-bit Q2.15 (-32768..+32768)
         int32_t  osc1_detune = 0;      // Signed 17-bit Q2.15 (-32768..+32768)
         int32_t  osc2_detune = 0;      // Signed 17-bit Q2.15 (-32768..+32768)
@@ -81,20 +81,11 @@ public:
         return (sig == 32767) ? 32768 : static_cast<int32_t>(sig);
     }
 
-    static int32_t scale_pitch_rate(uint32_t r) {
-        r &= 0xFFFFFFu;
-        if (r == 0u) {
+    static int32_t scale_pitch(uint16_t v) {
+        if (v == 0u) {
             return 0;
         }
-        int k = 0;
-        for (int i = 0; i < 24; ++i) {
-            if ((r >> i) & 1u) {
-                k = i;
-            }
-        }
-        uint32_t norm = (r << (23 - k)) & 0xFFFFFFu;
-        int32_t log2_raw = (k << 13) + static_cast<int32_t>((norm >> 10) & 0x1FFFu);
-        int32_t diff = log2_raw - 134312;
+        int32_t diff = (static_cast<int32_t>(v) - 42929) << 1;
         if (diff < -32768) return -32768;
         if (diff > 32768)  return 32768;
         return diff;
@@ -147,7 +138,7 @@ public:
         auto get_source = [&](uint8_t idx) -> int32_t {
             switch (idx & 0x0F) {
                 case 0:  return 0;
-                case 1:  return scale_pitch_rate(src.rate);
+                case 1:  return scale_pitch(src.log_pitch);
                 case 2:  return scale_velocity(src.velocity);
                 case 3:  return scale_vel_inv(src.velocity);
                 case 4:  return scale_signal16(src.random);

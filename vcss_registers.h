@@ -154,7 +154,7 @@ constexpr uint8_t FILTER_CUTOFF_MAX       = 237;
 constexpr uint8_t FILTER_DRIVE_UNITY      = 63;
 constexpr uint8_t FILTER_DRIVE_MAX        = 95;
 
-// Mix level unity / max constants (DUF4.3+8 (+1))
+// Mix level unity / max constants (ULQ4.3+8 (+1))
 constexpr uint8_t LEVEL_UNITY             = 63;
 constexpr uint8_t MIXER_LEVEL_MAX         = 71;
 constexpr uint8_t MIXER_LEVEL_LATCHED_MAX = 72;

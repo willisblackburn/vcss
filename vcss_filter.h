@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <array>
-#include "vcss_float_to_fixed.h"
+#include "vcss_log_to_linear.h"
 #include "vcss_soft_clipper.h"
 
 // VC83 VCSS Digital Filter (Chamberlin SVF)
@@ -38,13 +38,12 @@ public:
                  uint8_t stage_select = 1) {
         voice &= 7;
 
-        // Cutoff coefficient: DUF3.5+8 mapped to UQ0.11
-        uint32_t a_val_raw = VcssFloatToFixed<3, 5, 8, 13, 13, true>::convert(cutoff);
-        uint16_t a_val = static_cast<uint16_t>((a_val_raw >> 2) & 0x7FF);
+        // Cutoff coefficient: ULQ3.5+8 mapped to UQ0.11 via 2-stage DSP polynomial
+        uint16_t a_val = static_cast<uint16_t>(
+            VcssLogToLinear<3, 5, 8, 11, 11, 2, true, true>::convert(cutoff) & 0x7FFu);
 
-        // Resonance coefficient: DUF1.7+1 mapped to UQ1.8, d = 2.0 - resonance_val
-        uint32_t resonance_val = VcssFloatToFixed<1, 7, 1, 9, 8, true>::convert(resonance);
-        uint16_t d_val = static_cast<uint16_t>(512 - (resonance_val & 0x1FF));
+        // Resonance coefficient: linear UQ1.7 shifted left 1 to UQ1.8, d = 2.0 - resonance_val
+        uint16_t d_val = static_cast<uint16_t>(512 - ((static_cast<uint16_t>(resonance) << 1) & 0x1FFu));
 
         // --- Stage 0 ---
         // Input converted from Q1.15 to Q3.18 format by shifting left by 3 bits

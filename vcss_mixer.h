@@ -2,14 +2,14 @@
 
 #include <cstdint>
 #include <array>
-#include "vcss_float_to_fixed.h"
+#include "vcss_log_to_linear.h"
 #include "vcss_soft_clipper.h"
 #include "vcss_decimation_filter.h"
 
 // VC83 VCSS Mixer (192 kHz Master Stereo Decimator + Droop Compensation + Soft Clipper)
 // Accumulates 8 audio channels across 4 oversampled sub-samples at 192 kHz.
-// Scales each channel by per-voice Left/Right levels (DUF4.3+8, valid range 0..72 = 2.0X max, decoded to UQ2.10).
-// Scales the sums by Master Left/Right levels (DUF4.3+8, valid range 0..72 = 2.0X max, decoded to UQ2.10)
+// Scales each channel by per-voice Left/Right levels (ULQ4.3+8, valid range 0..72 = 2.0X max, decoded to UQ2.10).
+// Scales the sums by Master Left/Right levels (ULQ4.3+8, valid range 0..72 = 2.0X max, decoded to UQ2.10)
 // to Q6.15, decimates 4x through the 7-tap 2nd-order CIC filter ([1, 2, 3, 4, 3, 2, 1]/16) to 48 kHz,
 // applies causal 3-tap droop compensation ([-1/8, 5/4, -1/8]), and soft-clips to 16-bit Q1.15 stereo audio.
 class VcssMixer {
@@ -30,7 +30,7 @@ public:
     }
 
     static int32_t decode_mixer_level(uint8_t lvl) {
-        return static_cast<int32_t>(VcssFloatToFixed<4, 3, 8, 12, 10, true>::convert(lvl & 0x7Fu));
+        return static_cast<int32_t>(VcssLogToLinear<4, 3, 8, 12, 10, 2, true, true>::convert(lvl & 0x7Fu));
     }
 
     StereoSample mix(const std::array<std::array<int16_t, 4>, 8>& voice_samples,

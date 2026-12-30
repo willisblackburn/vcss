@@ -7,11 +7,11 @@ Header-only C++11 implementation of the **Vintage Computer Sound Synthesizer (VC
 VCSS is an 8-voice, 4-timbre digital hybrid synthesizer running at 48 kHz stereo output (192 kHz 4x oversampled internal oscillators, filter, and drive):
 
 - **2 Oscillators per voice**: Built-in Sine, Triangle, Sawtooth, and Square waveforms with continuous 4-bit shape (PWM / wavefolding), plus 4 KB Wave RAM support (16 × 256-byte pages, 256 B–4096 B looping or one-shot)
-- **2 ADSR Envelope Generators (EG1 / EG2)**: Logarithmic `UF4.2` rates, `DUF4.3+8` sustain, Gated / One-Shot Release / Auto-Release / One-Shot Cut modes, and EG2 cycling
+- **2 ADSR Envelope Generators (EG1 / EG2)**: Logarithmic `ULQ4.2` rates, `ULQ4.3+8` sustain, Gated / One-Shot Release / Auto-Release / One-Shot Cut modes, and EG2 cycling
 - **FM, Self-Feedback, Hard Sync, White Noise, and Ring Modulation**
 - **Chamberlin State-Variable Filter**: 1-stage / 2-stage tap, LPF / HPF / BPF / Notch / All-Pass / Peak modes, and post-filter soft-clipping Drive
 - **4-Slot Modulation Matrix**: Unified `Q2.15` potentiometer space with quadratic depth taper, linear depth chaining (`MOD2_DEPTH`, `MOD4_DEPTH`), 2 global LFOs, 4 global mod controllers, and per-voice modulation
-- **Stereo Mixer**: Per-voice and master left/right `DUF4.3+8` levels with 4x decimation and soft clipping
+- **Stereo Mixer**: Per-voice and master left/right `ULQ4.3+8` levels with 4x decimation and soft clipping
 
 ## Files
 
@@ -34,7 +34,7 @@ Each header mirrors the corresponding RTL module:
 | `vcss_mixer.h` | 8-voice stereo mixer and decimation (`VcssMixer`) |
 | `vcss_decimation_filter.h` | 4x decimation FIR filter (`VcssDecimationFilter`) |
 | `vcss_soft_clipper.h` | Soft saturation / clipping (`VcssSoftClipper`) |
-| `vcss_float_to_fixed.h` | Fixed/floating-point (`DUF`/`UF`) converters (`VcssFloatToFixed`) |
+| `vcss_log_to_linear.h` | DSP-matching `ULQi.f[+/-b]` log2-to-linear converters (`VcssLogToLinear`) |
 
 ## Usage
 
