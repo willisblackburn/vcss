@@ -24,19 +24,19 @@ public:
         const uint32_t exp = (raw >> FracWidth) & ((1u << IntWidth) - 1u);
         const uint32_t frac = (FracWidth == 0) ? 0u : (raw & ((1u << FracWidth) - 1u));
         uint32_t frac12;
-        if constexpr (FracWidth == 0) {
+        if (FracWidth == 0) {
             frac12 = 0u;
-        } else if constexpr (FracWidth < 12) {
-            frac12 = frac << (12 - FracWidth);
+        } else if (FracWidth < 12) {
+            frac12 = frac << ((FracWidth < 12) ? (12 - FracWidth) : 0);
         } else {
-            frac12 = frac >> (FracWidth - 12);
+            frac12 = frac >> ((FracWidth > 12) ? (FracWidth - 12) : 0);
         }
 
         const int64_t f12 = static_cast<int64_t>(frac12);
         int64_t mant;
         constexpr int MantFrac = (PolyDegree == 4) ? 18 : 16;
 
-        if constexpr (PolyDegree == 2) {
+        if (PolyDegree == 2) {
             constexpr int64_t C0 = 65536;
             constexpr int64_t C1 = 44882;
             constexpr int64_t C2 = 20005;
