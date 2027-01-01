@@ -30,6 +30,29 @@ public:
         return val;
     }
 
+    static inline int32_t select_tap(int32_t lp,
+                                     int32_t bp,
+                                     int32_t hp,
+                                     uint8_t filter_type,
+                                     bool is_final_stage) {
+        switch (filter_type & 7) {
+            case 0: // Lowpass
+                return lp;
+            case 1: // Highpass
+                return hp;
+            case 2: // Bandpass
+                return bp;
+            case 3: // Notch (LP + HP)
+                return clamp21(lp + hp);
+            case 4: // Allpass (LP - BP + HP)
+                return clamp21(lp - bp + hp);
+            case 5: // Peak (2 * BP on final stage, unity BP when feeding Stage 1)
+                return is_final_stage ? clamp21(bp << 1) : bp;
+            default:
+                return 0;
+        }
+    }
+
     int32_t step(uint8_t voice,
                  int16_t signal_i,
                  uint8_t cutoff,
@@ -75,8 +98,11 @@ public:
         int32_t next_lowpass_0 = clamp21(lp_state[0][voice] + bp_to_lp_0);
 
         // --- Stage 1 ---
-        // Input to stage 1 is stage 0's lowpass output before update
-        int32_t stage_1_in = lp_state[0][voice];
+        // Input to stage 1 is stage 0's post-update mode-selected tap output
+        bool final_is_stage0 = ((stage_select & 1) == 0);
+        int32_t stage_0_tap = select_tap(next_lowpass_0, next_bandpass_0, highpass_0,
+                                         filter_type, final_is_stage0);
+        int32_t stage_1_in = stage_0_tap;
 
         int32_t bp_feedback_1 = VcssSoftClipper<21, 18, 16>::clip(bp_state[1][voice]);
 
@@ -108,28 +134,10 @@ public:
         lp_state[1][voice] = next_lowpass_1;
         bp_state[1][voice] = next_bandpass_1;
 
-        // Select stage tap
-        int32_t tap_lp = (stage_select & 1) ? next_lowpass_1 : next_lowpass_0;
-        int32_t tap_bp = (stage_select & 1) ? next_bandpass_1 : next_bandpass_0;
-        int32_t tap_hp = (stage_select & 1) ? highpass_1 : highpass_0;
-
-        // Select output based on filter_type
-        switch (filter_type & 7) {
-            case 0: // Lowpass
-                return tap_lp;
-            case 1: // Highpass
-                return tap_hp;
-            case 2: // Bandpass
-                return tap_bp;
-            case 3: // Notch (LP + HP)
-                return clamp21(tap_lp + tap_hp);
-            case 4: // Allpass (LP - BP + HP)
-                return clamp21(tap_lp - tap_bp + tap_hp);
-            case 5: // Peak (2 * BP)
-                return clamp21(tap_bp << 1);
-            default:
-                return 0;
+        if (final_is_stage0) {
+            return stage_0_tap;
         }
+        return select_tap(next_lowpass_1, next_bandpass_1, highpass_1, filter_type, true);
     }
 
     int32_t get_lowpass(uint8_t voice, uint8_t stage = 0) const {

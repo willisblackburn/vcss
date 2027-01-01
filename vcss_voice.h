@@ -21,7 +21,7 @@ class VcssVoice {
 public:
     struct VoiceConfig {
         uint16_t pitch = 0;          // 16-bit phase step
-        uint8_t  portamento = 0;     // 6-bit portamento rate
+        uint8_t  portamento = 0;     // 4-bit portamento rate
         uint8_t  velocity = 0;       // 7-bit velocity (0 = release/gate low)
         bool     legato = false;     // Legato note trigger
         int8_t   voice_mod = 0;      // Signed 8-bit per-voice controller (Voice +7)
@@ -148,7 +148,7 @@ public:
             porta_armed[voice] = true;
             current_pitch[voice] = static_cast<uint32_t>(eff_target_note) << 8;
         } else {
-            int64_t porta_power = 1LL << (vcfg.portamento >> 2);
+            int64_t porta_power = 1LL << (vcfg.portamento & 0x0F);
             int64_t target_q20 = static_cast<int64_t>(eff_target_note) << 8;
             int64_t cur_q20 = static_cast<int64_t>(current_pitch[voice]);
             int64_t next_full = (cur_q20 << 16) + (target_q20 - cur_q20) * porta_power;

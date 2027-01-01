@@ -12,20 +12,21 @@ namespace vcss {
 
 // Hardware dimensions & audio rate
 constexpr uint8_t  NUM_VOICES    = 8;
-constexpr uint8_t  NUM_TIMBRES   = 4;
-constexpr uint16_t REG_COUNT     = 256;
+constexpr uint8_t  NUM_TIMBRES   = 12;
+constexpr uint16_t REG_COUNT     = 512;
+constexpr uint16_t REG_ADDR_MASK = 0x1FF;
 constexpr uint32_t SAMPLE_RATE   = 48000;
 
 constexpr uint8_t  VOICE_STRIDE  = 8;
 constexpr uint8_t  TIMBRE_STRIDE = 32;
 
 // Register region base addresses
-constexpr uint8_t GLOBAL_BASE_ADDR    = 0x00;
-constexpr uint8_t UNMAPPED_START_ADDR = 0x0E;
-constexpr uint8_t UNMAPPED_END_ADDR   = 0x40;
-constexpr uint8_t VOICE0_ADDR         = 0x40;
-constexpr uint8_t VOICE_END_ADDR      = 0x80;
-constexpr uint8_t TIMBRE0_ADDR        = 0x80;
+constexpr uint16_t GLOBAL_BASE_ADDR    = 0x000;
+constexpr uint16_t UNMAPPED_START_ADDR = 0x00E;
+constexpr uint16_t UNMAPPED_END_ADDR   = 0x040;
+constexpr uint16_t VOICE0_ADDR         = 0x040;
+constexpr uint16_t VOICE_END_ADDR      = 0x080;
+constexpr uint16_t TIMBRE0_ADDR        = 0x080;
 
 // -----------------------------------------------------------------------------
 // Strongly-Typed Register Descriptors (8-bit and 16-bit little-endian pairs)
@@ -82,9 +83,9 @@ constexpr VoiceReg8  VOICE_MOD_OFFSET          = {7};
 
 // Voice register masks & shifts
 constexpr uint8_t VOICE_OFFSET_MASK      = 0x07;
-constexpr uint8_t VOICE_TIMBRE_MASK      = 0x03;
-constexpr uint8_t VOICE_PORTAMENTO_SHIFT = 2;
-constexpr uint8_t VOICE_PORTAMENTO_MASK  = 0x3F;
+constexpr uint8_t VOICE_TIMBRE_MASK      = 0x0F;
+constexpr uint8_t VOICE_PORTAMENTO_SHIFT = 4;
+constexpr uint8_t VOICE_PORTAMENTO_MASK  = 0x0F;
 constexpr uint8_t VOICE_VELOCITY_MASK    = 0x7F;
 constexpr uint8_t VOICE_LEGATO_BIT       = 0x80;
 
@@ -248,19 +249,23 @@ constexpr inline uint8_t voice_addr(uint8_t voice, VoiceReg16 reg) {
     return voice_addr(voice, reg.offset);
 }
 
-constexpr inline uint8_t timbre_base_addr(uint8_t timbre) {
-    return static_cast<uint8_t>(TIMBRE0_ADDR + ((timbre & 0x03) * TIMBRE_STRIDE));
+constexpr inline uint8_t clamp_timbre(uint8_t timbre) {
+    return ((timbre & 0x0F) >= NUM_TIMBRES) ? static_cast<uint8_t>(NUM_TIMBRES - 1) : static_cast<uint8_t>(timbre & 0x0F);
 }
 
-constexpr inline uint8_t timbre_addr(uint8_t timbre, uint8_t offset) {
-    return static_cast<uint8_t>(timbre_base_addr(timbre) + (offset & TIMBRE_OFFSET_MASK));
+constexpr inline uint16_t timbre_base_addr(uint8_t timbre) {
+    return static_cast<uint16_t>(TIMBRE0_ADDR + (static_cast<uint16_t>(clamp_timbre(timbre)) * TIMBRE_STRIDE));
 }
 
-constexpr inline uint8_t timbre_addr(uint8_t timbre, TimbreReg8 reg) {
+constexpr inline uint16_t timbre_addr(uint8_t timbre, uint8_t offset) {
+    return static_cast<uint16_t>(timbre_base_addr(timbre) + (offset & TIMBRE_OFFSET_MASK));
+}
+
+constexpr inline uint16_t timbre_addr(uint8_t timbre, TimbreReg8 reg) {
     return timbre_addr(timbre, reg.offset);
 }
 
-constexpr inline uint8_t timbre_addr(uint8_t timbre, TimbreReg16 reg) {
+constexpr inline uint16_t timbre_addr(uint8_t timbre, TimbreReg16 reg) {
     return timbre_addr(timbre, reg.offset);
 }
 

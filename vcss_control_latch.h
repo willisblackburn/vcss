@@ -6,7 +6,7 @@
 
 // Vintage Computer Sound Synthesizer (VCSS) Control Latch & Register Decoder
 // Mirrors rtl/vcss_control_latch.sv: applies (+1) logarithmic register
-// latching/clamping and unpacks the 256-byte VCSS register file into
+// latching/clamping and unpacks the 512-byte VCSS register file into
 // VcssVoice::VoiceConfig and VcssVoice::TimbreConfig structures.
 class VcssControlLatch {
 public:
@@ -60,7 +60,7 @@ public:
         uint8_t timbre_select,
         VcssVoice::TimbreConfig& tcfg
     ) {
-        const uint8_t tbase = vcss::timbre_base_addr(timbre_select);
+        const uint16_t tbase = vcss::timbre_base_addr(timbre_select);
 
         const uint8_t osc1_ws = regs[tbase + vcss::TIMBRE_OSC1_WAVE_SHAPE_OFFSET.offset];
         tcfg.osc1_shape = osc1_ws & vcss::TIMBRE_SHAPE_MASK;
@@ -127,12 +127,10 @@ public:
 
     static inline uint8_t encode_voice_status(
         uint16_t eg1_level,
-        uint8_t eg1_stage,
-        uint8_t timbre_select
+        uint8_t eg1_stage
     ) {
-        uint8_t level_nibble = static_cast<uint8_t>((eg1_level >> 7) & 0x0F);
+        uint8_t level_6 = static_cast<uint8_t>((eg1_level >> 5) & 0x3F);
         uint8_t stage = eg1_stage & 0x03;
-        uint8_t timbre = timbre_select & vcss::VOICE_TIMBRE_MASK;
-        return static_cast<uint8_t>((level_nibble << 4) | (stage << 2) | timbre);
+        return static_cast<uint8_t>((level_6 << 2) | stage);
     }
 };

@@ -10,7 +10,7 @@
 
 // Vintage Computer Sound Synthesizer (VCSS) Top-Level Synthesizer
 // Bit-exact header-only C++ implementation of rtl/vcss_synthesizer.sv and
-// rtl/wb_vcss_control.v. Provides the 256-byte register interface, global LFOs,
+// rtl/wb_vcss_control.v. Provides the 512-byte register interface, global LFOs,
 // 8-voice TDM evaluation, and 4x-oversampled stereo mixing at 48 kHz.
 class VcssSynthesizer {
 public:
@@ -52,7 +52,8 @@ public:
         wave_ram = ptr;
     }
 
-    uint8_t read(uint8_t addr) const {
+    uint8_t read(uint16_t addr) const {
+        addr &= vcss::REG_ADDR_MASK;
         if (addr == vcss::GLOBAL_IRQ_STATUS_ADDR.addr) {
             return regs[vcss::GLOBAL_IRQ_STATUS_ADDR.addr] & vcss::IRQ_STATUS_MASK;
         }
@@ -66,15 +67,15 @@ public:
             uint8_t v = static_cast<uint8_t>((addr - vcss::VOICE0_ADDR) / vcss::VOICE_STRIDE);
             return VcssControlLatch::encode_voice_status(
                 voice_engine.get_eg1_level(v),
-                voice_engine.get_eg1_stage(v),
-                regs[vcss::voice_addr(v, vcss::VOICE_TIMBRE_STYLE_OFFSET)]
+                voice_engine.get_eg1_stage(v)
             );
         }
 
         return regs[addr];
     }
 
-    void write(uint8_t addr, uint8_t data) {
+    void write(uint16_t addr, uint8_t data) {
+        addr &= vcss::REG_ADDR_MASK;
         if (addr == vcss::GLOBAL_IRQ_STATUS_ADDR.addr) {
             // Write-1-to-Clear (W1C) for VCSS_IRQ_STATUS
             regs[vcss::GLOBAL_IRQ_STATUS_ADDR.addr] &= static_cast<uint8_t>(~(data & vcss::IRQ_STATUS_MASK));
@@ -132,18 +133,18 @@ public:
         return read(vcss::timbre_addr(timbre, reg));
     }
     uint16_t read_timbre(uint8_t timbre, vcss::TimbreReg16 reg) const {
-        uint8_t base = vcss::timbre_addr(timbre, reg);
+        uint16_t base = vcss::timbre_addr(timbre, reg);
         uint8_t lo = read(base);
-        uint8_t hi = read(static_cast<uint8_t>(base + 1));
+        uint8_t hi = read(static_cast<uint16_t>(base + 1));
         return static_cast<uint16_t>(lo | (static_cast<uint16_t>(hi) << 8));
     }
     void write_timbre(uint8_t timbre, vcss::TimbreReg8 reg, uint8_t data) {
         write(vcss::timbre_addr(timbre, reg), data);
     }
     void write_timbre(uint8_t timbre, vcss::TimbreReg16 reg, uint16_t data) {
-        uint8_t base = vcss::timbre_addr(timbre, reg);
+        uint16_t base = vcss::timbre_addr(timbre, reg);
         write(base, static_cast<uint8_t>(data & 0xFF));
-        write(static_cast<uint8_t>(base + 1), static_cast<uint8_t>((data >> 8) & 0xFF));
+        write(static_cast<uint16_t>(base + 1), static_cast<uint8_t>((data >> 8) & 0xFF));
     }
 
     bool is_irq_pending() const {
